@@ -1,0 +1,56 @@
+#!/usr/bin/env sh
+set -e
+
+. "$(dirname "$0")/utils"
+
+if [ "$ASDF_INSTALL_TYPE" != version ]; then
+  echo "asdf-swift: only released Swift versions can be installed" >&2
+  exit 1
+fi
+
+url=$(swift_releases "$ASDF_INSTALL_VERSION")
+if [ -z "$url" ]; then
+  echo "asdf-swift: Swift $ASDF_INSTALL_VERSION has no release for this platform" >&2
+  exit 1
+fi
+
+if [ -x "$ASDF_DOWNLOAD_PATH/usr/bin/swift" ]; then
+  exit 0
+fi
+
+tmp_dir=$(mktemp -d "${ASDF_DOWNLOAD_PATH%/*}/.swift.XXXXXXXX")
+trap 'rm -rf -- "$tmp_dir"' EXIT
+mkdir -- "$tmp_dir/toolchain"
+archive="$tmp_dir/${url##*/}"
+
+echo "Downloading Swift $ASDF_INSTALL_VERSION"
+swift_download --output "$archive" "$url"
+
+case "$archive" in
+*.pkg)
+  pkgutil --check-signature "$archive"
+  pkgutil --expand "$archive" "$tmp_dir/package"
+  if [ -f "$tmp_dir/package/Payload" ]; then
+    payload="$tmp_dir/package/Payload"
+  else
+    payload="$tmp_dir/package/${archive##*/}"
+    payload="${payload%.pkg}-package.pkg/Payload"
+  fi
+  tar -xf "$payload" -C "$tmp_dir/toolchain"
+  ;;
+*.tar.gz)
+  swift_download --output "$archive.sig" "$url.sig"
+  swift_download --output "$tmp_dir/keys.asc" https://www.swift.org/keys/all-keys.asc
+  mkdir -m 700 -- "$tmp_dir/gnupg"
+  gpg --homedir "$tmp_dir/gnupg" --batch --import "$tmp_dir/keys.asc"
+  gpg --homedir "$tmp_dir/gnupg" --batch --verify "$archive.sig" "$archive"
+  tar -xzf "$archive" --strip-components=1 -C "$tmp_dir/toolchain"
+  ;;
+esac
+
+if [ ! -x "$tmp_dir/toolchain/usr/bin/swift" ]; then
+  echo "asdf-swift: the archive does not contain the Swift compiler" >&2
+  exit 1
+fi
+rmdir -- "$ASDF_DOWNLOAD_PATH"
+mv -- "$tmp_dir/toolchain" "$ASDF_DOWNLOAD_PATH"

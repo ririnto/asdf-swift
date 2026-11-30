@@ -1,56 +1,69 @@
-#!/usr/bin/env bash
+#!/usr/bin/env sh
 
-ensure_swiftenv_installed() {
-  if [ ! -f "$(swiftenv_path)" ]; then
-    download_swiftenv
-  fi
+swift_download() {
+  curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location "$@"
 }
 
-download_swiftenv() {
-  echo "Downloading swiftenv..."
-  local swiftenv_url="https://github.com/kylef/swiftenv.git"
-  git clone $swiftenv_url "$(swiftenv_dir)"
-}
+swift_releases() (
+  os=$(uname -s)
+  distribution=""
 
-swiftenv_path() {
-  echo "$(dirname $(dirname $0))/swiftenv/bin/swiftenv"
-}
-
-swiftenv_dir() {
-  echo "$(dirname $(dirname $0))/swiftenv"
-}
-
-ninja_path() {
-  echo "$(dirname $(dirname $0))/ninja/ninja"
-}
-
-ninja_dir() {
-  echo "$(dirname $(dirname $0))/ninja"
-}
-
-ensure_ninja_installed() {
-  if [ ! -f "$(ninja_path)" ]; then
-    ensure_swiftenv_installed
-    download_ninja
-  fi
-}
-
-download_ninja() {
-  local tmp_dir="$(mktemp -d -t asdf-swift-ninja.XXX)"
-  echo "Downloading ninja..."
-  if [ "$(uname)" == "Darwin" ]; then
-    if [ -f "$(which brew)" ]; then
-      brew install cmake ninja
-    elif  [ -f "$(which port)" ]; then
-      sudo port install cmake ninja
+  case "$os" in
+  Darwin) ;;
+  Linux)
+    if [ -r /etc/os-release ]; then
+      os_release=/etc/os-release
+    elif [ -r /usr/lib/os-release ]; then
+      os_release=/usr/lib/os-release
+    else
+      echo "asdf-swift: could not identify this Linux distribution" >&2
+      return 1
     fi
-  elif [ "$(expr substr $(uname -s) 1 5)" == "Linux" ]; then
-    if [ -f "$(which pacman)" ]; then
-      sudo pacman -S perl libbsd icu git libedit python2 clang cmake ninja
-    elif  [ -f "$(which apt-get)" ]; then
-      sudo apt-get install git cmake ninja-build clang python uuid-dev libicu-dev icu-devtools libbsd-dev libedit-dev libxml2-dev libsqlite3-dev swig libpython-dev libncurses5-dev pkg-config
-    fi    
-  elif [ "$(expr substr $(uname -s) 1 10)" == "MINGW32_NT" ]; then
-    local ninja_url="https://github.com/ninja-build/ninja/releases/download/v1.8.2/ninja-win.zip"
-  fi
-}
+    distribution=$(awk -F= '
+      $1 == "ID" { id = $2 }
+      $1 == "VERSION_ID" { version = $2 }
+      END {
+        gsub(/["\047]/, "", id)
+        gsub(/["\047]/, "", version)
+        if (id == "amzn") id = "amazonlinux"
+        if (id == "rhel") {
+          id = "ubi"
+          sub(/\..*/, "", version)
+        }
+        print id version
+      }
+    ' "$os_release")
+    ;;
+  *)
+    echo "asdf-swift: unsupported operating system: $os" >&2
+    return 1
+    ;;
+  esac
+
+  releases=$(swift_download https://www.swift.org/api/v1/install/releases.json)
+  echo "$releases" |
+    jq -r --arg os "$os" --arg arch "$(uname -m)" --arg distro "$distribution" --arg version "${1:-}" '
+      [
+        sort_by(.name | split(".") | map(tonumber))[] |
+        select($version == "" or .name == $version) |
+        . as $release |
+        "https://download.swift.org/\(.tag | ascii_downcase)" as $base |
+        if $os == "Darwin" then
+          select(.xcode_toolchain != false) |
+          select($arch != "arm64" or (.name | split(".") | map(tonumber) | .[:2]) >= [5, 4]) |
+          {version: .name, url: "\($base)/xcode/\(.tag)/\(.tag)-osx.pkg"}
+        else
+          .platforms[] |
+          select(.platform == "Linux" and (.archs | index($arch))) |
+          (.dir // (.name | ascii_downcase | gsub(" "; ""))) as $filename |
+          select($filename == $distro) |
+          (if $arch == "x86_64" then "" else "-\($arch)" end) as $suffix |
+          {
+            version: $release.name,
+            url: "\($base)/\($filename | gsub("\\."; ""))\($suffix)/\($release.tag)/\($release.tag)-\($filename)\($suffix).tar.gz"
+          }
+        end
+      ] |
+      if $version == "" then map(.version) | join(" ") else .[].url end
+    '
+)
