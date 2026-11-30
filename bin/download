@@ -6,7 +6,61 @@ if [ "$ASDF_INSTALL_TYPE" != version ]; then
   exit 1
 fi
 
-url=$("$(dirname "$0")/list-all" "$ASDF_INSTALL_VERSION")
+os=$(uname -s)
+distribution=""
+
+case "$os" in
+Darwin) ;;
+Linux)
+  if [ -r /etc/os-release ]; then
+    os_release=/etc/os-release
+  elif [ -r /usr/lib/os-release ]; then
+    os_release=/usr/lib/os-release
+  else
+    echo "asdf-swift: could not identify this Linux distribution" >&2
+    exit 1
+  fi
+  distribution=$(awk -F= '
+    $1 == "ID" { id = $2 }
+    $1 == "VERSION_ID" { version = $2 }
+    END {
+      gsub(/["\047]/, "", id)
+      gsub(/["\047]/, "", version)
+      if (id == "amzn") id = "amazonlinux"
+      if (id == "rhel") {
+        id = "ubi"
+        sub(/\..*/, "", version)
+      }
+      print id version
+    }
+  ' "$os_release")
+  ;;
+*)
+  echo "asdf-swift: unsupported operating system: $os" >&2
+  exit 1
+  ;;
+esac
+
+releases=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location https://www.swift.org/api/v1/install/releases.json)
+url=$(echo "$releases" |
+  jq -r --arg os "$os" --arg arch "$(uname -m)" --arg distro "$distribution" --arg version "$ASDF_INSTALL_VERSION" '
+    .[] |
+    select(.name == $version) |
+    .tag as $tag |
+    "https://download.swift.org/\($tag | ascii_downcase)" as $base |
+    if $os == "Darwin" then
+      select(.xcode_toolchain != false) |
+      select($arch != "arm64" or (.name | split(".") | map(tonumber) | .[:2]) >= [5, 4]) |
+      "\($base)/xcode/\($tag)/\($tag)-osx.pkg"
+    else
+      .platforms[] |
+      select(.platform == "Linux" and (.archs | index($arch))) |
+      (.dir // (.name | ascii_downcase | gsub(" "; ""))) as $filename |
+      select($filename == $distro) |
+      (if $arch == "x86_64" then "" else "-\($arch)" end) as $suffix |
+      "\($base)/\($filename | gsub("\\."; ""))\($suffix)/\($tag)/\($tag)-\($filename)\($suffix).tar.gz"
+    end
+  ')
 if [ -z "$url" ]; then
   echo "asdf-swift: Swift $ASDF_INSTALL_VERSION has no release for this platform" >&2
   exit 1

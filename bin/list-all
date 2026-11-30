@@ -38,27 +38,22 @@ esac
 
 releases=$(curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location https://www.swift.org/api/v1/install/releases.json)
 echo "$releases" |
-  jq -r --arg os "$os" --arg arch "$(uname -m)" --arg distro "$distribution" --arg version "${1:-}" '
+  jq -r --arg os "$os" --arg arch "$(uname -m)" --arg distro "$distribution" '
     [
-      sort_by(.name | split(".") | map(tonumber))[] |
-      select($version == "" or .name == $version) |
-      . as $release |
-      "https://download.swift.org/\(.tag | ascii_downcase)" as $base |
-      if $os == "Darwin" then
-        select(.xcode_toolchain != false) |
-        select($arch != "arm64" or (.name | split(".") | map(tonumber) | .[:2]) >= [5, 4]) |
-        {version: .name, url: "\($base)/xcode/\(.tag)/\(.tag)-osx.pkg"}
-      else
-        .platforms[] |
-        select(.platform == "Linux" and (.archs | index($arch))) |
-        (.dir // (.name | ascii_downcase | gsub(" "; ""))) as $filename |
-        select($filename == $distro) |
-        (if $arch == "x86_64" then "" else "-\($arch)" end) as $suffix |
-        {
-          version: $release.name,
-          url: "\($base)/\($filename | gsub("\\."; ""))\($suffix)/\($release.tag)/\($release.tag)-\($filename)\($suffix).tar.gz"
-        }
-      end
+      .[] |
+      select(
+        if $os == "Darwin" then
+          .xcode_toolchain != false and
+          ($arch != "arm64" or (.name | split(".") | map(tonumber) | .[:2]) >= [5, 4])
+        else
+          any(.platforms[];
+            .platform == "Linux" and
+            (.archs | index($arch)) and
+            ((.dir // (.name | ascii_downcase | gsub(" "; ""))) == $distro)
+          )
+        end
+      )
     ] |
-    if $version == "" then map(.version) | join(" ") else .[].url end
+    sort_by(.name | split(".") | map(tonumber)) |
+    map(.name) | join(" ")
   '
