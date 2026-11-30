@@ -40,7 +40,7 @@ case "$archive" in
   ;;
 *.tar.gz)
   swift_download --output "$archive.sig" "$url.sig"
-  swift_download --output "$tmp_dir/keys.asc" https://www.swift.org/keys/all-keys.asc
+  swift_download --output "$tmp_dir/keys.asc" https://raw.githubusercontent.com/swiftlang/swift-org-website/main/keys/all-keys.asc
   mkdir -m 700 -- "$tmp_dir/gnupg"
   gpg --homedir "$tmp_dir/gnupg" --batch --import "$tmp_dir/keys.asc"
   gpg --homedir "$tmp_dir/gnupg" --batch --verify "$archive.sig" "$archive"

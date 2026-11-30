@@ -15,7 +15,9 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os:
+          - macos-15
+          - ubuntu-24.04
     runs-on: ${{ matrix.os }}
     steps:
       - uses: asdf-vm/actions/plugin-test@v4
