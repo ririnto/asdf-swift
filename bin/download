@@ -1,14 +1,12 @@
 #!/usr/bin/env sh
 set -e
 
-. "$(dirname "$0")/utils"
-
 if [ "$ASDF_INSTALL_TYPE" != version ]; then
   echo "asdf-swift: only released Swift versions can be installed" >&2
   exit 1
 fi
 
-url=$(swift_releases "$ASDF_INSTALL_VERSION")
+url=$("$(dirname "$0")/list-all" "$ASDF_INSTALL_VERSION")
 if [ -z "$url" ]; then
   echo "asdf-swift: Swift $ASDF_INSTALL_VERSION has no release for this platform" >&2
   exit 1
@@ -24,7 +22,7 @@ mkdir -- "$tmp_dir/toolchain"
 archive="$tmp_dir/${url##*/}"
 
 echo "Downloading Swift $ASDF_INSTALL_VERSION"
-swift_download --output "$archive" "$url"
+curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --output "$archive" "$url"
 
 case "$archive" in
 *.pkg)
@@ -39,8 +37,8 @@ case "$archive" in
   tar -xf "$payload" -C "$tmp_dir/toolchain"
   ;;
 *.tar.gz)
-  swift_download --output "$archive.sig" "$url.sig"
-  swift_download --output "$tmp_dir/keys.asc" https://raw.githubusercontent.com/swiftlang/swift-org-website/main/keys/all-keys.asc
+  curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --output "$archive.sig" "$url.sig"
+  curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --output "$tmp_dir/keys.asc" https://raw.githubusercontent.com/swiftlang/swift-org-website/main/keys/all-keys.asc
   mkdir -m 700 -- "$tmp_dir/gnupg"
   gpg --homedir "$tmp_dir/gnupg" --batch --import "$tmp_dir/keys.asc"
   gpg --homedir "$tmp_dir/gnupg" --batch --verify "$archive.sig" "$archive"
